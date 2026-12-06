@@ -113,20 +113,57 @@ jobs:
           security find-identity -v -p codesigning "$KEYCHAIN"
 
       # github.run_number increments on every run of this workflow and never
-      # repeats, which is the only property TestFlight cares about. pubspec's
-      # number is left alone; it tracks Play, which is ahead, and the two
-      # stores keep separate counters.
+      # repeats. On tongoltyrone96/divine-healing that counter reached 29
+      # (success 2026-11-18; App Store live version is still 1.0.4). This
+      # fork has never run the workflow, so its counter starts at 1, and
+      # Apple rejects a CFBundleVersion lower than one already uploaded.
+      # 29 + run_number makes the first build here 30, matching pubspec.
+      # Later runs keep climbing. Do not copy this offset back onto a
+      # checkout whose own counter is already past 29: that would skip
+      # ahead by another 29.
       - name: Compile without signing
         working-directory: divine_healing
         run: |
           # Two passes on purpose: Flutter produces the app and the generated
           # Xcode config, then xcodebuild archives it with credentials Flutter
           # has no way to pass through.
+          IOS_BUILD_NUMBER=$((29 + ${{ github.run_number }}))
+          echo "iOS CFBundleVersion ${IOS_BUILD_NUMBER} (CFBundleShortVersionString comes from pubspec)"
           flutter build ios --release --no-codesign \
-            --build-number=${{ github.run_number }} \
+            --build-number="${IOS_BUILD_NUMBER}" \
             --dart-define=SUPABASE_URL=$SUPABASE_URL \
             --dart-define=SUPABASE_ANON_KEY=$SUPABASE_ANON_KEY \
             --dart-define=REVENUECAT_IOS_KEY=$REVENUECAT_IOS_KEY
+
+      # initializeApp() only succeeds when this file is inside the bundle.
+      # A plist that sits in the repo but is missing from Copy Bundle
+      # Resources compiles cleanly and then silently sends nothing, because
+      # main() swallows the missing-config error.
+      - name: Check Firebase config is in the iOS bundle
+        working-directory: divine_healing
+        run: |
+          APP="build/ios/iphoneos/Runner.app"
+          test -f "$APP/GoogleService-Info.plist"
+          # PlistBuddy prints booleans as true/false. Accept YES/NO as well,
+          # which is what an older binary plist sometimes shows.
+          is_yes() { case "$1" in true|YES) return 0 ;; *) return 1 ;; esac; }
+          ANALYTICS=$(/usr/libexec/PlistBuddy -c 'Print IS_ANALYTICS_ENABLED' "$APP/GoogleService-Info.plist")
+          is_yes "$ANALYTICS"
+          APP_ID=$(/usr/libexec/PlistBuddy -c 'Print GOOGLE_APP_ID' "$APP/GoogleService-Info.plist")
+          test "$APP_ID" = "1:38106100922:ios:1ee9d059abc22a9c3e7e83"
+          BUNDLE=$(/usr/libexec/PlistBuddy -c 'Print BUNDLE_ID' "$APP/GoogleService-Info.plist")
+          test "$BUNDLE" = "com.divinehealing.app"
+          COLLECT=$(/usr/libexec/PlistBuddy -c 'Print FIREBASE_ANALYTICS_COLLECTION_ENABLED' "$APP/Info.plist")
+          is_yes "$COLLECT"
+          ODCM=$(/usr/libexec/PlistBuddy -c 'Print GOOGLE_ADS_ON_DEVICE_CONVERSION_EVENT_DATA_ENABLED' "$APP/Info.plist")
+          is_yes "$ODCM"
+          FIRST=$(/usr/libexec/PlistBuddy -c 'Print :SKAdNetworkItems:0:SKAdNetworkIdentifier' "$APP/Info.plist")
+          test "$FIRST" = "cstr6suwn9.skadnetwork"
+          # Each entry's value ends in .skadnetwork. The key name does not,
+          # so this counts identifiers rather than depending on PlistBuddy's
+          # dict formatting.
+          COUNT=$(/usr/libexec/PlistBuddy -c 'Print SKAdNetworkItems' "$APP/Info.plist" | grep -c '\.skadnetwork')
+          test "$COUNT" = "50"
 
       - name: Archive
         working-directory: divine_healing/ios

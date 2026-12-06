@@ -19,16 +19,16 @@ Future<void> main() async {
   // cold start (no automatic paywall) or a later one.
   await EngagementStore.recordColdStart();
 
-  // Firebase Analytics, for Google Ads conversion tracking. Wrapped because
-  // until the Firebase project is wired there is no native config and
-  // initializeApp throws — the app must still start. Once google-services.json
-  // (Android) / GoogleService-Info.plist (iOS) are in place this activates on
-  // its own.
+  // Firebase Analytics, for Google Ads conversion tracking. Android reads
+  // google-services.json; iOS reads GoogleService-Info.plist from the app
+  // bundle (it has to be in the Runner target's Copy Bundle Resources, or
+  // this throws and analytics stays off). The try/catch remains so a build
+  // that lost that file still launches.
   try {
     await Firebase.initializeApp();
     await AnalyticsService.instance.init();
   } catch (_) {
-    // No Firebase config yet: run without analytics rather than failing.
+    // No Firebase config, or the native SDK refused it: run without analytics.
   }
 
   if (Env.hasSupabase) {
