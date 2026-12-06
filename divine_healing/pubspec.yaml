@@ -3,9 +3,16 @@
 name: divine_healing
 description: Divine Awakening — guided meditations, shadow work, reiki (Strawberry Hope)
 publish_to: 'none'
-# versionName+versionCode, both consumed by android/app/build.gradle.kts.
-# Bump the +N for every Play Store upload; the dotted part is the marketing version.
-version: 1.0.7+24
+# versionName+versionCode. Android reads this as versionName/versionCode.
+# A local iOS archive reads it as CFBundleShortVersionString/CFBundleVersion
+# (Info.plist's FLUTTER_BUILD_NAME / FLUTTER_BUILD_NUMBER).
+# Live App Store version is 1.0.4. TestFlight already has build 29 (the
+# upstream workflow's last successful run, 2026-11-18). The next upload is
+# 1.0.7 (30). Play was on versionCode 24, so the next Android upload from
+# this tree is also 30 — 25 through 29 were never used there. The TestFlight
+# workflow adds 29 to its own run counter so this fork, whose Actions
+# counter starts at 1, does not reuse builds 1–29.
+version: 1.0.7+30
 environment:
   sdk: '>=3.4.0 <4.0.0'
   flutter: '>=3.24.0'
@@ -47,10 +54,13 @@ dependencies:
   purchases_flutter: ^10.10.1
 
   # --- Analytics (Firebase → Google Ads conversion tracking) ---
-  # Reports subscriptions back to Google so the ad campaign can optimise for
-  # subscribers instead of raw installs. Dormant until the Firebase project is
-  # wired (google-services.json); the app starts fine without it — see main.dart
-  # and services/analytics_service.dart.
+  # Automatic first_open plus the events in analytics_service.dart. Android
+  # reads android/app/google-services.json. iOS reads
+  # ios/Runner/GoogleService-Info.plist (a Runner target resource; a file
+  # that is only on disk is not in the app bundle). There is no
+  # firebase_options.dart — initializeApp() takes the native config.
+  # firebase_core 3.15.x pins Firebase Apple SDK 11.15.0, which includes
+  # on-device conversion measurement in the default FirebaseAnalytics module.
   firebase_core: ^3.8.0
   firebase_analytics: ^11.4.0
 

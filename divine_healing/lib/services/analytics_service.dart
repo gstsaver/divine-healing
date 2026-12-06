@@ -6,11 +6,12 @@
 /// optimise for subscribers instead. [logSubscribed] is that conversion.
 ///
 /// Everything here is a no-op until [init] runs, and [init] runs only after
-/// Firebase.initializeApp() succeeds in main(). Before the Firebase project is
-/// wired (no google-services.json / GoogleService-Info.plist), the app starts
-/// and behaves exactly as before — analytics simply stays off. An analytics
-/// call must never throw into the app, least of all the purchase flow, so each
-/// is guarded.
+/// Firebase.initializeApp() succeeds in main(). [init] turns collection on.
+/// On iOS that matches FIREBASE_ANALYTICS_COLLECTION_ENABLED in Info.plist,
+/// so first_open is recorded even if the Dart call is a moment late. If the
+/// native config is missing, main() never calls [init] and analytics stays
+/// off. An analytics call must never throw into the app, least of all the
+/// purchase flow, so each is guarded.
 import 'package:firebase_analytics/firebase_analytics.dart';
 
 class AnalyticsService {
