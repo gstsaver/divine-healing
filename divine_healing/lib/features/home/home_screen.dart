@@ -10,10 +10,13 @@ import '../../theme.dart';
 import '../paywall/open_paywall.dart';
 
 /// Home screen — matches Glide app landing:
-///   Hero (logo + pill + h1 + p + CTAs) → "What's included" (8 category cards)
-///   → "Try these free sessions" (3 preview cards) → "Unlock the full library" CTA
+///   Hero (logo + pill + h1 + p + CTAs) → "Try these free sessions"
+///   → "What's included" (8 category cards) → "Unlock the full library" CTA
 ///
-/// The last two are dropped once the viewer has full access.
+/// The free sessions used to sit under the eight cards, which is where a
+/// new install stopped looking. They are the first thing after the hero
+/// now. The free section and the unlock card are dropped once the viewer
+/// has full access.
 class HomeScreen extends ConsumerWidget {
   const HomeScreen({super.key});
 
@@ -31,12 +34,14 @@ class HomeScreen extends ConsumerWidget {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               _Hero(),
-              const SizedBox(height: 12),
-              _WhatsIncluded(),
-              const SizedBox(height: 32),
               if (selling) ...[
+                const SizedBox(height: 8),
                 const _FreePreviewSection(),
-                const SizedBox(height: 40),
+              ],
+              const SizedBox(height: 28),
+              _WhatsIncluded(),
+              if (selling) ...[
+                const SizedBox(height: 32),
                 _UnlockCta(),
               ],
               const SizedBox(height: 48),

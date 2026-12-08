@@ -6,13 +6,9 @@ publish_to: 'none'
 # versionName+versionCode. Android reads this as versionName/versionCode.
 # A local iOS archive reads it as CFBundleShortVersionString/CFBundleVersion
 # (Info.plist's FLUTTER_BUILD_NAME / FLUTTER_BUILD_NUMBER).
-# Live App Store version is 1.0.4. TestFlight already has build 29 (the
-# upstream workflow's last successful run, 2026-11-18). The next upload is
-# 1.0.7 (30). Play was on versionCode 24, so the next Android upload from
-# this tree is also 30 — 25 through 29 were never used there. The TestFlight
-# workflow adds 29 to its own run counter so this fork, whose Actions
-# counter starts at 1, does not reuse builds 1–29.
-version: 1.0.7+30
+# Play never used version codes 25–29. iOS build 30 shipped as 1.0.7.
+# This release is 1.0.8 (31).
+version: 1.0.8+31
 environment:
   sdk: '>=3.4.0 <4.0.0'
   flutter: '>=3.24.0'

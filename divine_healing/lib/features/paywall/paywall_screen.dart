@@ -1,3 +1,5 @@
+import 'package:flutter/foundation.dart'
+    show TargetPlatform, defaultTargetPlatform;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -102,6 +104,10 @@ class _PaywallScreenState extends ConsumerState<PaywallScreen> {
                   style: DHTypography.body(size: 14, color: DHColors.secondary),
                 ),
                 const SizedBox(height: 16),
+                if (showTrial) ...[
+                  const _TrialTimeline(),
+                  const SizedBox(height: 16),
+                ],
                 ...PlanFallback.benefits(sessionCount).map(
                   (b) => Padding(
                     padding: const EdgeInsets.only(bottom: 6),
@@ -447,5 +453,111 @@ class _PaywallScreenState extends ConsumerState<PaywallScreen> {
     if (!mounted) return;
     ScaffoldMessenger.of(context)
         .showSnackBar(SnackBar(content: Text(message)));
+  }
+}
+
+/// Today, then day 7. No reminder is promised: the app has no notifications,
+/// and the line says where to cancel instead.
+class _TrialTimeline extends StatelessWidget {
+  const _TrialTimeline();
+
+  String get _cancelLine {
+    switch (defaultTargetPlatform) {
+      case TargetPlatform.iOS:
+        return 'Cancel anytime in the App Store before then.';
+      case TargetPlatform.android:
+        return 'Cancel anytime in Google Play before then.';
+      default:
+        return 'Cancel anytime in Google Play or the App Store before then.';
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.fromLTRB(16, 16, 16, 14),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(DHRadius.card),
+        border: Border.all(color: DHColors.sunlightGold.withValues(alpha: 0.45)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          _milestone(
+            title: 'Today',
+            detail: 'Full access free',
+            continued: true,
+          ),
+          _milestone(
+            title: 'Day 7',
+            detail: 'Your plan starts',
+            continued: false,
+          ),
+          const SizedBox(height: 4),
+          Text(
+            _cancelLine,
+            style: DHTypography.body(
+              size: 13,
+              color: DHColors.secondary,
+              height: 1.4,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _milestone({
+    required String title,
+    required String detail,
+    required bool continued,
+  }) {
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        SizedBox(
+          width: 16,
+          child: Column(
+            children: [
+              Container(
+                width: 10,
+                height: 10,
+                margin: const EdgeInsets.only(top: 4),
+                decoration: const BoxDecoration(
+                  color: DHColors.sunlightGold,
+                  shape: BoxShape.circle,
+                ),
+              ),
+              if (continued)
+                Container(
+                  width: 2,
+                  height: 28,
+                  margin: const EdgeInsets.symmetric(vertical: 3),
+                  color: DHColors.sunlightGold.withValues(alpha: 0.75),
+                ),
+            ],
+          ),
+        ),
+        const SizedBox(width: 10),
+        Expanded(
+          child: Padding(
+            padding: EdgeInsets.only(bottom: continued ? 2 : 8),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(title, style: DHTypography.heading(size: 16)),
+                const SizedBox(height: 2),
+                Text(
+                  detail,
+                  style: DHTypography.body(size: 13, color: DHColors.secondary),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ],
+    );
   }
 }

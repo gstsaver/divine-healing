@@ -5,6 +5,7 @@ import 'package:audio_session/audio_session.dart';
 import 'package:just_audio/just_audio.dart';
 
 import '../models/content_session.dart';
+import 'analytics_service.dart';
 import 'artwork.dart';
 
 /// The app's single audio pipeline.
@@ -33,16 +34,35 @@ class DivineHealingAudioHandler extends BaseAudioHandler with SeekHandler {
     );
 
     // A finished session should look replayable rather than stuck at the end.
-    // The id is published before the seek, which moves the player back to
-    // ready and would otherwise hide the fact that it finished.
+    // The analytics event is sent from here, not from a screen: the screen
+    // that started playback may no longer be the one mounted when a long
+    // session ends. The id is recorded before the seek, which moves the
+    // player back to ready.
     _player.processingStateStream.listen((state) async {
-      if (state == ProcessingState.completed) {
-        final finished = _currentSession;
+      if (state != ProcessingState.completed) return;
+      final finished = _currentSession;
+      ContentSession? justFinished;
+      if (finished != null && _completedForId != finished.id) {
+        _completedForId = finished.id;
+        justFinished = finished;
+        AnalyticsService.instance.logSessionComplete(
+          contentId: finished.id.toString(),
+          title: finished.title,
+          isPreview: finished.isPreview,
+          source: playSource,
+        );
+      }
+      if (justFinished == null) return;
+      try {
         await _player.pause();
         await _player.seek(Duration.zero);
-        if (finished != null && !_sessionCompleted.isClosed) {
-          _sessionCompleted.add(finished);
-        }
+      } catch (_) {
+        // The session still finished. The reset only makes replay work.
+      }
+      // After the reset, so a listener that opens the paywall does not run
+      // inside the player's state callback.
+      if (!_sessionCompleted.isClosed) {
+        _sessionCompleted.add(justFinished);
       }
     });
 
@@ -62,6 +82,23 @@ class DivineHealingAudioHandler extends BaseAudioHandler with SeekHandler {
   int? get currentSessionId => _currentSessionId;
 
   ContentSession? _currentSession;
+
+  /// Where this play was started: `player` from a session screen, `welcome`
+  /// from the first-launch step. Lock-screen resume keeps whatever started
+  /// the session.
+  String playSource = 'player';
+
+  void setPlaySource(String source) {
+    playSource = source;
+  }
+
+  /// The session id we already reported as finished, so a second `completed`
+  /// from the seek-back does not log twice. Cleared when a new play starts.
+  int? _completedForId;
+
+  /// False for a resume the listener did not ask for, such as audio returning
+  /// after a phone call. That is not a new play.
+  bool _countNextPlay = true;
 
   final StreamController<ContentSession> _sessionCompleted =
       StreamController<ContentSession>.broadcast();
@@ -112,6 +149,7 @@ class DivineHealingAudioHandler extends BaseAudioHandler with SeekHandler {
           case AudioInterruptionType.pause:
             if (_resumeAfterInterruption) {
               _resumeAfterInterruption = false;
+              _countNextPlay = false;
               await play();
             }
           case AudioInterruptionType.unknown:
@@ -175,7 +213,21 @@ class DivineHealingAudioHandler extends BaseAudioHandler with SeekHandler {
     // audio to show for it. That is what looked like the app opening itself
     // on Bluetooth connect. Ignore it until there is a track.
     if (_currentSessionId == null) return Future.value();
-    return _player.play();
+    final session = _currentSession;
+    final alreadyPlaying = _player.playing;
+    final count = _countNextPlay;
+    _countNextPlay = true;
+    final result = _player.play();
+    if (count && !alreadyPlaying && session != null) {
+      _completedForId = null;
+      AnalyticsService.instance.logAudioPlay(
+        contentId: session.id.toString(),
+        title: session.title,
+        isPreview: session.isPreview,
+        source: playSource,
+      );
+    }
+    return result;
   }
 
   @override
