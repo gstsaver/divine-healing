@@ -17,8 +17,21 @@ import '../player/session_playback.dart';
 /// Session detail with a real audio player backed by `just_audio`, streaming
 /// from the private `sh-audio` bucket on Supabase Storage via signed URLs.
 class ContentDetailScreen extends ConsumerStatefulWidget {
-  const ContentDetailScreen({super.key, required this.contentId});
+  const ContentDetailScreen({
+    super.key,
+    required this.contentId,
+    this.autoplay = false,
+    this.playSource = 'player',
+  });
+
   final int contentId;
+
+  /// Start playback once the session has loaded. Used by the welcome step.
+  final bool autoplay;
+
+  /// Analytics source forwarded to the player. `welcome` when this screen
+  /// was opened from the first-launch step.
+  final String playSource;
 
   @override
   ConsumerState<ContentDetailScreen> createState() =>
@@ -28,6 +41,25 @@ class ContentDetailScreen extends ConsumerStatefulWidget {
 class _ContentDetailScreenState extends ConsumerState<ContentDetailScreen> {
   bool _audioLoading = false;
   String? _audioError;
+  bool _autoplayStarted = false;
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.autoplay) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => _startAutoplay());
+    }
+  }
+
+  Future<void> _startAutoplay() async {
+    if (_autoplayStarted || !mounted) return;
+    _autoplayStarted = true;
+    final session =
+        await ref.read(sessionByIdProvider(widget.contentId).future);
+    if (!mounted || session == null || !session.hasAudio) return;
+    if (!_hasAccess(session)) return;
+    await _handlePlayTap(session);
+  }
 
   /// Free users only get the 3 preview sessions. Paid users get everything.
   bool _hasAccess(ContentSession session) {
@@ -43,7 +75,11 @@ class _ContentDetailScreenState extends ConsumerState<ContentDetailScreen> {
 
     // Shared with the Shadow Work meditation step so both screens agree on
     // who may listen and on what a refusal means.
-    final outcome = await togglePlayback(ref, session);
+    final outcome = await togglePlayback(
+      ref,
+      session,
+      source: widget.playSource,
+    );
     if (!mounted) return;
 
     setState(() {

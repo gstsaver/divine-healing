@@ -7,11 +7,11 @@ import 'package:go_router/go_router.dart';
 import '../../models/content_session.dart';
 import '../../providers/audio_providers.dart';
 import '../../providers/subscription_providers.dart';
-import '../../services/analytics_service.dart';
 import '../../services/engagement_store.dart';
 import '../../services/purchases_service.dart';
 import '../../theme.dart';
 import '../paywall/open_paywall.dart';
+import '../welcome/welcome_session.dart';
 
 /// Raised once per later launch, so someone who has already subscribed, or
 /// who just dismissed it, is not asked again until the next cold start.
@@ -45,7 +45,16 @@ class _MainShellState extends ConsumerState<MainShell> {
         .read(audioHandlerProvider)
         .onSessionCompleted
         .listen(_onSessionCompleted);
-    WidgetsBinding.instance.addPostFrameCallback((_) => _maybeShowPaywall());
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final queued = WelcomeLaunch.take();
+      if (queued != null && mounted) {
+        // Home is already under this route, so the shell — and the
+        // "first free session finished" paywall — stays mounted while the
+        // preview plays. The welcome step itself never opens the paywall.
+        context.push('/content/$queued?autoplay=1&source=welcome');
+      }
+      _maybeShowPaywall();
+    });
   }
 
   @override
@@ -76,13 +85,10 @@ class _MainShellState extends ConsumerState<MainShell> {
   }
 
   /// The first free session finishing is the other moment the paywall is
-  /// allowed to appear, including on the first launch.
+  /// allowed to appear, including on the first launch. Completion analytics
+  /// are logged by the audio handler; this listener only decides whether
+  /// the paywall opens.
   Future<void> _onSessionCompleted(ContentSession session) async {
-    AnalyticsService.instance.logSessionComplete(
-      contentId: session.id.toString(),
-      title: session.title,
-      isPreview: session.isPreview,
-    );
     if (!mounted || ref.read(hasFullAccessProvider) || !session.isPreview) {
       return;
     }
@@ -92,9 +98,10 @@ class _MainShellState extends ConsumerState<MainShell> {
     final returnTo = session.category == 'shadow_work'
         ? '/shadow-work/${session.id}'
         : '/content/${session.id}';
+    final fromWelcome = ref.read(audioHandlerProvider).playSource == 'welcome';
     openPaywall(
       context,
-      source: 'first_free_session',
+      source: fromWelcome ? 'welcome' : 'first_free_session',
       returnTo: returnTo,
     );
   }

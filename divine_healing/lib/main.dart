@@ -15,8 +15,9 @@ import 'theme.dart';
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
 
-  // Before the first frame, so MainShell knows whether this is the first
-  // cold start (no automatic paywall) or a later one.
+  // Before the first frame, so the splash can show the welcome step on a
+  // first launch, and MainShell knows whether this is that first cold start
+  // (no automatic paywall) or a later one.
   await EngagementStore.recordColdStart();
 
   // Firebase Analytics, for Google Ads conversion tracking. Android reads

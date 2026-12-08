@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 
 import 'features/splash/splash_screen.dart';
+import 'features/welcome/welcome_screen.dart';
 import 'features/shell/main_shell.dart';
 import 'features/home/home_screen.dart';
 import 'features/library/library_screen.dart';
@@ -30,6 +31,15 @@ import 'services/auth_return.dart';
 
 final _rootKey = GlobalKey<NavigatorState>();
 final _shellKey = GlobalKey<NavigatorState>();
+
+/// A short analytics token. Anything else becomes `player`, so a crafted
+/// query string cannot land in GA4.
+String _playSource(String? raw) {
+  if (raw == null) return 'player';
+  final cleaned = raw.trim().toLowerCase();
+  if (!RegExp(r'^[a-z][a-z0-9_]{0,39}$').hasMatch(cleaned)) return 'player';
+  return cleaned;
+}
 
 GoRouter buildRouter() {
   return GoRouter(
@@ -75,6 +85,14 @@ GoRouter buildRouter() {
         path: '/splash',
         name: 'splash',
         builder: (_, __) => const SplashScreen(),
+      ),
+      // First launch only. Outside the shell so the bottom nav and the
+      // later-launch paywall are not under it. The splash decides whether
+      // to come here.
+      GoRoute(
+        path: '/welcome',
+        name: 'welcome',
+        builder: (_, __) => const WelcomeScreen(),
       ),
       GoRoute(
         path: '/sign-in',
@@ -135,6 +153,8 @@ GoRouter buildRouter() {
         name: 'content_detail',
         builder: (_, state) => ContentDetailScreen(
           contentId: int.parse(state.pathParameters['id']!),
+          autoplay: state.uri.queryParameters['autoplay'] == '1',
+          playSource: _playSource(state.uri.queryParameters['source']),
         ),
       ),
       GoRoute(

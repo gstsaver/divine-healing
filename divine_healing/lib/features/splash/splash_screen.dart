@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../services/engagement_store.dart';
 import '../../theme.dart';
 
 /// Splash — near-white blush background so the tree-of-life logo (which is
@@ -9,7 +10,8 @@ import '../../theme.dart';
 ///
 /// The launch paywall is raised from [MainShell] once the subscription status
 /// resolves, not here: deciding on the splash raced the home navigation and
-/// skipped the paywall on slow devices.
+/// skipped the paywall on slow devices. The first cold start goes to the
+/// welcome step instead of home, and that step does not open the paywall.
 class SplashScreen extends StatefulWidget {
   const SplashScreen({super.key});
 
@@ -37,7 +39,8 @@ class _SplashScreenState extends State<SplashScreen>
     _controller.forward();
 
     Future.delayed(const Duration(milliseconds: 1800), () {
-      if (mounted) context.go('/');
+      if (!mounted) return;
+      context.go(EngagementStore.showWelcome ? '/welcome' : '/');
     });
   }
 
