@@ -30,6 +30,10 @@ void main() {
       expect(offer.hasFreeTrial, isTrue);
       expect(offer.hasDiscount, isTrue);
       expect(offer.percentOff, 50);
+      expect(offer.renewalAmountMicros, 13990000);
+      expect(offer.introAmountMicros, 7000000);
+      expect(offer.currencyCode, 'USD');
+      expect(offer.freeTrialDays, 7);
       expect(offer.displayPrice, r'$7.00');
       expect(offer.displayPeriodLabel, '/month');
       expect(offer.buttonLabel, 'Start 7-day free trial');

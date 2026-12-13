@@ -7,8 +7,9 @@ publish_to: 'none'
 # A local iOS archive reads it as CFBundleShortVersionString/CFBundleVersion
 # (Info.plist's FLUTTER_BUILD_NAME / FLUTTER_BUILD_NUMBER).
 # Play never used version codes 25–29. iOS build 30 shipped as 1.0.7.
-# This release is 1.0.8 (31).
-version: 1.0.8+31
+# 1.0.8 (31) added the free preview and the trial timeline.
+# This release is 1.0.9 (32).
+version: 1.0.9+32
 environment:
   sdk: '>=3.4.0 <4.0.0'
   flutter: '>=3.24.0'

@@ -198,6 +198,33 @@ class AnalyticsService {
         if (productId != null) 'product_id': _clip(productId),
       });
 
+  /// The failed-payment message was shown. [surface] is banner, profile or
+  /// paywall. [reason] is past_due, grace_period or billing_issue.
+  Future<void> logPaymentRecoveryShown({
+    required String surface,
+    required String reason,
+  }) =>
+      _event('payment_recovery_shown', {
+        'surface': _clip(surface),
+        'reason': _clip(reason),
+      });
+
+  /// The person tapped through to the store's payment page, or to support.
+  /// [target] is play, app_store, stripe or support.
+  Future<void> logPaymentRecoveryTapped({
+    required String surface,
+    required String target,
+  }) =>
+      _event('payment_recovery_tapped', {
+        'surface': _clip(surface),
+        'target': _clip(target),
+      });
+
+  /// The paywall's close was interrupted with a reminder of the free trial.
+  /// [logPaywallDismiss] still fires only if they leave.
+  Future<void> logPaywallExitPrompt({required String source}) =>
+      _event('paywall_exit_prompt', {'source': source});
+
   Future<void> _event(
     String name,
     Map<String, Object> parameters, {
