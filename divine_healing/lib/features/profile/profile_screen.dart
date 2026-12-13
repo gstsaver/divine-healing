@@ -1,3 +1,5 @@
+import 'package:flutter/foundation.dart'
+    show defaultTargetPlatform, kIsWeb, TargetPlatform;
 import 'package:flutter/material.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -7,6 +9,8 @@ import 'package:url_launcher/url_launcher.dart';
 import '../../config/plan_fallback.dart';
 import '../../config/stripe_links.dart';
 import '../../models/subscription_status.dart';
+import '../billing/payment_recovery.dart';
+import '../billing/payment_recovery_banner.dart';
 import '../../providers/auth_providers.dart';
 import '../../providers/subscription_providers.dart';
 import '../../config/support.dart';
@@ -68,11 +72,24 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
     final email = user?.email;
     final subAsync = ref.watch(subscriptionStatusProvider);
     final sub = subAsync.valueOrNull;
+    final signal = ref.watch(billingSignalProvider).valueOrNull;
     final hasSub = sub?.hasFullAccess ?? false;
     // Cancelled but still inside the paid period. Access continues, so the
     // active card is right — but hiding the plans as well left no way back in,
     // and the moment someone regrets cancelling is exactly when they need one.
     final cancelled = sub?.isCanceledButActive ?? false;
+    final recovery = sub == null
+        ? null
+        : PaymentRecovery.messageFor(
+            status: sub,
+            signal: signal,
+            androidDevice:
+                !kIsWeb && defaultTargetPlatform == TargetPlatform.android,
+            web: kIsWeb,
+          );
+    final recoveryReason = sub == null
+        ? null
+        : PaymentRecovery.reason(status: sub, signal: signal);
 
     return Scaffold(
       appBar: AppBar(title: const Text('Profile')),
@@ -87,8 +104,39 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
             _sectionHeader('Subscription'),
             const SizedBox(height: 12),
             if (hasSub) ...[
-              _activeSubscriptionCard(sub!, sessionCount),
+              if (recovery != null)
+                PaymentRecoveryScope(
+                  surface: RecoverySurface.profile,
+                  reason: recoveryReason!,
+                  child: _activeSubscriptionCard(
+                    sub!,
+                    sessionCount,
+                    recovery: recovery,
+                    onUpdatePayment: () => _openRecovery(recovery),
+                  ),
+                )
+              else
+                _activeSubscriptionCard(sub!, sessionCount),
               if (cancelled) const SizedBox(height: 20),
+            ],
+            if (!hasSub && recovery != null) ...[
+              PaymentRecoveryScope(
+                surface: RecoverySurface.profile,
+                reason: recoveryReason!,
+                child: PaymentRecoveryCard(
+                  message: recovery,
+                  onUpdate: () => _openRecovery(recovery),
+                ),
+              ),
+              const SizedBox(height: 20),
+              Text('Or subscribe again', style: DHTypography.heading(size: 16)),
+              const SizedBox(height: 4),
+              Text(
+                'Starting a new subscription is there if updating the card '
+                'does not work.',
+                style: DHTypography.body(size: 13, height: 1.5),
+              ),
+              const SizedBox(height: 12),
             ],
             if (!hasSub || cancelled) ...[
               if (cancelled) ...[
@@ -104,7 +152,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
               ],
               _planSection(context, sessionCount, email),
               const SizedBox(height: 12),
-              if (!hasSub) _freeForeverCard(),
+              if (!hasSub && recovery == null) _freeForeverCard(),
             ],
             const SizedBox(height: 28),
             _sectionHeader('Account'),
@@ -250,7 +298,8 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
       // offline, or anonymous sign-ins switched off in Supabase. Returning
       // quietly would leave Subscribe looking like a dead button.
       if (context.mounted) {
-        _say(context,
+        _say(
+            context,
             'Could not reach the server. Please check your connection and '
             'try again.');
       }
@@ -261,7 +310,8 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
     final packages = await service.plans();
     if (!context.mounted) return;
     if (packages.isEmpty) {
-      _say(context,
+      _say(
+          context,
           'Subscriptions are not available right now. Please try again '
           'shortly.');
       return;
@@ -414,8 +464,10 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
       case DeletionOutcome.notSignedIn:
         break;
       case DeletionOutcome.failed:
-        _say(context, service.lastError ??
-            'Could not delete the account. Please try again.');
+        _say(
+            context,
+            service.lastError ??
+                'Could not delete the account. Please try again.');
     }
   }
 
@@ -528,8 +580,8 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
   /// One plan card built from the store's own pricing. A free trial leads
   /// with "$0 today"; the line beneath names every phase the store will
   /// charge and that the plan auto-renews.
-  Widget _offerCard(BuildContext context, PlanOffer offer, int? sessionCount,
-      String? email) {
+  Widget _offerCard(
+      BuildContext context, PlanOffer offer, int? sessionCount, String? email) {
     final highlighted = offer.annual;
     final tag = offer.annual ? 'ANNUAL · BEST VALUE' : 'MONTHLY';
 
@@ -574,8 +626,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                   const Icon(Icons.check_circle_outline,
                       size: 16, color: DHColors.mossGreen),
                   const SizedBox(width: 8),
-                  Expanded(
-                      child: Text(b, style: DHTypography.body(size: 12))),
+                  Expanded(child: Text(b, style: DHTypography.body(size: 12))),
                 ],
               ),
             ),
@@ -667,12 +718,12 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
               width: double.infinity,
               child: ElevatedButton(
                 onPressed: () => _startCheckout(
-                      context,
-                      paymentLink,
-                      email,
-                      annual: annual,
-                      hasTrial: true,
-                    ),
+                  context,
+                  paymentLink,
+                  email,
+                  annual: annual,
+                  hasTrial: true,
+                ),
                 child: const Text(PlanFallback.buttonLabel),
               ),
             ),
@@ -680,7 +731,26 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
         ),
       );
 
-  Widget _activeSubscriptionCard(SubscriptionStatus s, int? sessionCount) {
+  Future<void> _openRecovery(RecoveryMessage message) async {
+    final opened = await openPaymentRecovery(
+      destination: message.destination,
+      surface: RecoverySurface.profile,
+    );
+    if (!opened && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Could not open the payment page. Please try again.'),
+        ),
+      );
+    }
+  }
+
+  Widget _activeSubscriptionCard(
+    SubscriptionStatus s,
+    int? sessionCount, {
+    RecoveryMessage? recovery,
+    VoidCallback? onUpdatePayment,
+  }) {
     final planLine = s.planName ?? 'Divine Awakening';
     final trialDays = s.trialDaysLeft;
     String statusLine;
@@ -722,52 +792,76 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                   color: Colors.white,
                   shape: BoxShape.circle,
                 ),
-                child: const Icon(Icons.verified_rounded,
-                    color: DHColors.forestGreen, size: 20),
+                child: Icon(
+                  recovery == null
+                      ? Icons.verified_rounded
+                      : Icons.credit_card_outlined,
+                  color: recovery == null
+                      ? DHColors.forestGreen
+                      : DHColors.strawberryBlush,
+                  size: 20,
+                ),
               ),
               const SizedBox(width: 12),
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text('Subscription active',
-                        style: DHTypography.heading(size: 15)),
+                    Text(
+                      recovery == null ? 'Subscription active' : recovery.title,
+                      style: DHTypography.heading(size: 15),
+                    ),
                     Text(planLine,
-                        style: DHTypography.caption(
-                            color: DHColors.secondary)),
+                        style: DHTypography.caption(color: DHColors.secondary)),
                   ],
                 ),
               ),
-              if (s.isTrialing)
+              if (s.isTrialing && recovery == null)
                 Container(
-                  padding: const EdgeInsets.symmetric(
-                      horizontal: 8, vertical: 3),
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
                   decoration: BoxDecoration(
                     color: DHColors.strawberryBlush.withOpacity(0.18),
                     borderRadius: BorderRadius.circular(999),
                   ),
                   child: Text('TRIAL',
-                      style: DHTypography.caption(
-                              color: DHColors.strawberryBlush)
-                          .copyWith(
-                              fontWeight: FontWeight.w700,
-                              letterSpacing: 0.5)),
+                      style:
+                          DHTypography.caption(color: DHColors.strawberryBlush)
+                              .copyWith(
+                                  fontWeight: FontWeight.w700,
+                                  letterSpacing: 0.5)),
                 ),
             ],
           ),
           const SizedBox(height: 12),
-          Text(statusLine,
-              style: DHTypography.body(size: 13, color: DHColors.forestGreen)),
-          const SizedBox(height: 8),
-          Text(
-            sessionCount == null
-                ? 'You have full access to every session and to future '
-                    'content. '
-                : 'You have full access to all $sessionCount sessions and '
-                    'future content. '
-            'To cancel or update payment, email ${Support.email}.',
-            style: DHTypography.caption(color: DHColors.secondary),
-          ),
+          if (recovery == null)
+            Text(statusLine,
+                style:
+                    DHTypography.body(size: 13, color: DHColors.forestGreen)),
+          if (recovery != null) ...[
+            Text(recovery.body,
+                style: DHTypography.body(size: 13, height: 1.4)),
+            const SizedBox(height: 12),
+            SizedBox(
+              width: double.infinity,
+              child: ElevatedButton(
+                key: const Key('payment-recovery-update'),
+                onPressed: onUpdatePayment,
+                child: Text(recovery.buttonLabel),
+              ),
+            ),
+          ] else ...[
+            const SizedBox(height: 8),
+            Text(
+              sessionCount == null
+                  ? 'You have full access to every session and to future '
+                      'content. '
+                  : 'You have full access to all $sessionCount sessions and '
+                      'future content. '
+                      'To cancel or update payment, email ${Support.email}.',
+              style: DHTypography.caption(color: DHColors.secondary),
+            ),
+          ],
         ],
       ),
     );
@@ -776,8 +870,18 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
   String _formatDate(DateTime? d) {
     if (d == null) return '—';
     const months = [
-      'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
-      'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec',
+      'Jan',
+      'Feb',
+      'Mar',
+      'Apr',
+      'May',
+      'Jun',
+      'Jul',
+      'Aug',
+      'Sep',
+      'Oct',
+      'Nov',
+      'Dec',
     ];
     return '${months[d.month - 1]} ${d.day}, ${d.year}';
   }
@@ -813,7 +917,8 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                   const SizedBox(height: 2),
                   Text(
                     '3 preview sessions, plus a sample of each guide',
-                    style: DHTypography.body(size: 11, color: DHColors.secondary),
+                    style:
+                        DHTypography.body(size: 11, color: DHColors.secondary),
                   ),
                 ],
               ),
@@ -838,7 +943,8 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
             decoration: BoxDecoration(
               color: Colors.white,
               borderRadius: BorderRadius.circular(DHRadius.card),
-              border: Border.all(color: DHColors.sunlightGold.withOpacity(0.25)),
+              border:
+                  Border.all(color: DHColors.sunlightGold.withOpacity(0.25)),
             ),
             child: Row(
               children: [
@@ -988,8 +1094,7 @@ class _SignedInCard extends StatelessWidget {
               children: [
                 Text('Welcome home',
                     style: DHTypography.caption(color: DHColors.secondary)),
-                Text(displayName,
-                    style: DHTypography.heading(size: 16)),
+                Text(displayName, style: DHTypography.heading(size: 16)),
                 if (email.isNotEmpty)
                   Text(email,
                       style: DHTypography.caption(color: DHColors.secondary)),

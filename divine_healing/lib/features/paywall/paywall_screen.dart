@@ -1,5 +1,5 @@
 import 'package:flutter/foundation.dart'
-    show TargetPlatform, defaultTargetPlatform;
+    show TargetPlatform, defaultTargetPlatform, kIsWeb, visibleForTesting;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -12,8 +12,40 @@ import '../../services/analytics_service.dart';
 import '../../services/auth_return.dart';
 import '../../services/purchases_service.dart';
 import '../../theme.dart';
+import '../billing/payment_recovery.dart';
+import '../billing/payment_recovery_banner.dart';
 import 'open_paywall.dart';
+import 'plan_comparison.dart';
 import 'plan_price_header.dart';
+
+/// The close button reminds them of the trial only when the store is
+/// actually offering one. An ineligible customer is not promised a trial
+/// on the way out.
+@visibleForTesting
+bool paywallShouldRemindTrial(List<PlanOffer>? offers) =>
+    offers != null && offers.isNotEmpty && offers.any((o) => o.hasFreeTrial);
+
+/// Where this device cancels a subscription. The timeline and the exit
+/// reminder use the same words.
+@visibleForTesting
+String paywallStoreName() {
+  switch (defaultTargetPlatform) {
+    case TargetPlatform.iOS:
+      return 'the App Store';
+    case TargetPlatform.android:
+      return 'Google Play';
+    default:
+      return 'Google Play or the App Store';
+  }
+}
+
+@visibleForTesting
+String paywallExitBody({
+  required String trialLabel,
+  required String storeName,
+}) =>
+    'Your $trialLabel costs nothing today. Cancel anytime in $storeName '
+    'before it ends and you will not be charged.';
 
 /// A dismissible subscription page.
 ///
@@ -44,10 +76,12 @@ class PaywallScreen extends ConsumerStatefulWidget {
 class _PaywallScreenState extends ConsumerState<PaywallScreen> {
   bool _busy = false;
   bool _purchaseDone = false;
+  bool _loggedView = false;
+  bool _exitPromptOpen = false;
 
-  @override
-  void initState() {
-    super.initState();
+  void _logViewOnce() {
+    if (_loggedView) return;
+    _loggedView = true;
     AnalyticsService.instance.logPaywallView(source: widget.source);
   }
 
@@ -68,16 +102,91 @@ class _PaywallScreenState extends ConsumerState<PaywallScreen> {
     }
   }
 
+  /// Close, unless the store is offering a free trial. Then a short reminder
+  /// comes first. Starting it buys the annual plan, which is the recommended
+  /// card. Leaving is what logs [AnalyticsService.logPaywallDismiss].
+  Future<void> _requestClose() async {
+    if (_busy || _exitPromptOpen) return;
+    final offers = ref.read(storePlanOffersProvider).valueOrNull;
+    if (!paywallShouldRemindTrial(offers)) {
+      _close();
+      return;
+    }
+    final trial = _preferredTrial(offers!);
+    _exitPromptOpen = true;
+    AnalyticsService.instance.logPaywallExitPrompt(source: widget.source);
+    final start = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Before you go'),
+        content: Text(
+          paywallExitBody(
+            trialLabel: trial.freeTrialLabel ?? 'free trial',
+            storeName: paywallStoreName(),
+          ),
+        ),
+        actions: [
+          TextButton(
+            key: const Key('paywall-exit-decline'),
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('No thanks'),
+          ),
+          ElevatedButton(
+            key: const Key('paywall-exit-start'),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Start free trial'),
+          ),
+        ],
+      ),
+    );
+    _exitPromptOpen = false;
+    if (!mounted) return;
+    if (start == true) {
+      await _buy(annual: trial.annual);
+      return;
+    }
+    if (start == false) _close();
+  }
+
+  /// Annual when it has a trial, otherwise the first trial on the list.
+  PlanOffer _preferredTrial(List<PlanOffer> offers) {
+    for (final offer in offers) {
+      if (offer.annual && offer.hasFreeTrial) return offer;
+    }
+    return offers.firstWhere((o) => o.hasFreeTrial);
+  }
+
   @override
   Widget build(BuildContext context) {
+    final status = ref.watch(subscriptionStatusProvider).valueOrNull;
+    final signal = ref.watch(billingSignalProvider).valueOrNull;
+    if (status != null) {
+      final recovery = PaymentRecovery.messageFor(
+        status: status,
+        signal: signal,
+        androidDevice:
+            !kIsWeb && defaultTargetPlatform == TargetPlatform.android,
+        web: kIsWeb,
+      );
+      if (recovery != null) {
+        return PaymentRecoveryScreen(
+          message: recovery,
+          reason: PaymentRecovery.reason(status: status, signal: signal),
+          onClose: _busy ? () {} : () => _close(),
+        );
+      }
+    }
+
+    _logViewOnce();
     final sessionCount = ref.watch(sessionCountProvider);
     final offersAsync = ref.watch(storePlanOffersProvider);
     final offers = offersAsync.asData?.value;
     // While the store is loading, lead with the trial this app sells. Once
     // the offers arrive, an ineligible customer — who the store gives no
     // trial — is not promised one.
-    final showTrial =
-        offers == null || offers.isEmpty || offers.any((o) => o.hasFreeTrial);
+    final trialLabel = _trialLabel(offers);
+    final showTrial = trialLabel != null;
+    final trialDays = _trialDays(offers);
 
     return Scaffold(
       backgroundColor: DHColors.sageMist,
@@ -89,50 +198,36 @@ class _PaywallScreenState extends ConsumerState<PaywallScreen> {
               children: [
                 Text(
                   showTrial
-                      ? 'Start your 7-day free trial'
+                      ? 'Start your $trialLabel'
                       : 'Unlock the full library',
                   textAlign: TextAlign.center,
-                  style: DHTypography.heading(size: 26, weight: FontWeight.w600),
+                  style:
+                      DHTypography.heading(size: 26, weight: FontWeight.w600),
                 ),
                 const SizedBox(height: 8),
                 Text(
                   showTrial
-                      ? '\$0 today. Cancel anytime before the trial ends and '
-                          'you won’t be charged.'
+                      ? '\$0 today. Cancel anytime in ${paywallStoreName()} '
+                          'before the trial ends and you won’t be charged.'
                       : 'Every guided session, journaling, and the written guides.',
                   textAlign: TextAlign.center,
                   style: DHTypography.body(size: 14, color: DHColors.secondary),
                 ),
                 const SizedBox(height: 16),
                 if (showTrial) ...[
-                  const _TrialTimeline(),
+                  _TrialTimeline(trialDays: trialDays),
                   const SizedBox(height: 16),
                 ],
-                ...PlanFallback.benefits(sessionCount).map(
-                  (b) => Padding(
-                    padding: const EdgeInsets.only(bottom: 6),
-                    child: Row(
-                      children: [
-                        const Icon(Icons.check_circle_outline,
-                            size: 16, color: DHColors.mossGreen),
-                        const SizedBox(width: 8),
-                        Expanded(
-                          child: Text(b, style: DHTypography.body(size: 13)),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-                const SizedBox(height: 16),
                 offersAsync.when(
                   data: (offers) {
                     if (offers.isEmpty) return _unavailable();
                     final sorted = _sorted(offers);
+                    final comparison = _comparison(sorted);
                     return Column(
                       children: [
                         for (var i = 0; i < sorted.length; i++) ...[
                           if (i > 0) const SizedBox(height: 12),
-                          _offerCard(sorted[i]),
+                          _offerCard(sorted[i], comparison),
                         ],
                       ],
                     );
@@ -149,16 +244,34 @@ class _PaywallScreenState extends ConsumerState<PaywallScreen> {
                   ),
                   error: (_, __) => _unavailable(),
                 ),
+                const SizedBox(height: 16),
+                ...PlanFallback.benefits(sessionCount).map(
+                  (b) => Padding(
+                    padding: const EdgeInsets.only(bottom: 6),
+                    child: Row(
+                      children: [
+                        const Icon(Icons.check_circle_outline,
+                            size: 16, color: DHColors.mossGreen),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(b, style: DHTypography.body(size: 13)),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
                 const SizedBox(height: 8),
                 TextButton(
                   onPressed: _busy ? null : _restore,
                   child: const Text('Restore purchases'),
                 ),
                 TextButton(
-                  onPressed: _busy ? null : _close,
+                  key: const Key('paywall-maybe-later'),
+                  onPressed: _busy ? null : _requestClose,
                   child: Text(
                     'Maybe later',
-                    style: DHTypography.body(size: 13, color: DHColors.secondary),
+                    style:
+                        DHTypography.body(size: 13, color: DHColors.secondary),
                   ),
                 ),
                 const SizedBox(height: 4),
@@ -205,7 +318,7 @@ class _PaywallScreenState extends ConsumerState<PaywallScreen> {
               right: 4,
               child: IconButton(
                 icon: const Icon(Icons.close, color: DHColors.forestGreen),
-                onPressed: _busy ? null : _close,
+                onPressed: _busy ? null : _requestClose,
                 tooltip: 'Close',
               ),
             ),
@@ -225,6 +338,46 @@ class _PaywallScreenState extends ConsumerState<PaywallScreen> {
   List<PlanOffer> _sorted(List<PlanOffer> offers) => [...offers]
     ..sort((a, b) => a.annual == b.annual ? 0 : (a.annual ? -1 : 1));
 
+  /// The trial the headline should name. While the store is still loading,
+  /// or when it returned nothing, this is the 7-day trial the app sells.
+  /// A loaded list with no trial returns null so nobody is promised one.
+  String? _trialLabel(List<PlanOffer>? offers) {
+    if (offers == null || offers.isEmpty) return '7-day free trial';
+    final trials = offers.where((o) => o.hasFreeTrial).toList();
+    if (trials.isEmpty) return null;
+    for (final offer in trials) {
+      if (offer.annual && offer.freeTrialLabel != null)
+        return offer.freeTrialLabel;
+    }
+    return trials.first.freeTrialLabel;
+  }
+
+  int? _trialDays(List<PlanOffer>? offers) {
+    if (offers == null || offers.isEmpty) return 7;
+    for (final offer in offers) {
+      if (offer.annual && offer.freeTrialDays != null)
+        return offer.freeTrialDays;
+    }
+    for (final offer in offers) {
+      if (offer.freeTrialDays != null) return offer.freeTrialDays;
+    }
+    return null;
+  }
+
+  PlanComparison? _comparison(List<PlanOffer> offers) {
+    PlanOffer? annual;
+    PlanOffer? monthly;
+    for (final offer in offers) {
+      if (offer.annual) {
+        annual ??= offer;
+      } else {
+        monthly ??= offer;
+      }
+    }
+    if (annual == null || monthly == null) return null;
+    return PlanComparison.of(annual: annual, monthly: monthly);
+  }
+
   Widget _unavailable() => Padding(
         padding: const EdgeInsets.symmetric(vertical: 32),
         child: Text(
@@ -234,19 +387,21 @@ class _PaywallScreenState extends ConsumerState<PaywallScreen> {
         ),
       );
 
-  Widget _offerCard(PlanOffer offer) {
+  Widget _offerCard(PlanOffer offer, PlanComparison? comparison) {
     final highlighted = offer.annual;
-    final tag = offer.annual ? 'ANNUAL · BEST VALUE' : 'MONTHLY';
+    final showSavings = highlighted && comparison != null;
 
     return Container(
-      padding: const EdgeInsets.all(14),
+      clipBehavior: Clip.antiAlias,
       decoration: BoxDecoration(
-        color: Colors.white,
+        color: highlighted
+            ? DHColors.softSage.withValues(alpha: 0.55)
+            : Colors.white,
         borderRadius: BorderRadius.circular(DHRadius.card),
         border: Border.all(
           color: highlighted
-              ? DHColors.sunlightGold
-              : DHColors.sunlightGold.withOpacity(0.3),
+              ? DHColors.forestGreen
+              : DHColors.sunlightGold.withValues(alpha: 0.45),
           width: highlighted ? 2 : 1,
         ),
         boxShadow: DHShadows.card,
@@ -254,28 +409,80 @@ class _PaywallScreenState extends ConsumerState<PaywallScreen> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Row(
-            children: [
-              Expanded(
-                child: Text(tag,
-                    style: DHTypography.caption(color: DHColors.forestGreen)),
+          if (highlighted)
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.symmetric(vertical: 6),
+              color: DHColors.forestGreen,
+              child: Text(
+                'RECOMMENDED',
+                textAlign: TextAlign.center,
+                style: DHTypography.caption(color: Colors.white).copyWith(
+                  fontWeight: FontWeight.w700,
+                  letterSpacing: 0.8,
+                ),
               ),
-              if (offer.percentOff != null) _discountPill(offer.percentOff!),
-            ],
-          ),
-          const SizedBox(height: 6),
-          PlanPriceHeader(
-            headline: offer.trialHeadline,
-            price: offer.hasFreeTrial ? offer.todayLabel : offer.displayPrice,
-            period: offer.hasFreeTrial ? null : offer.displayPeriodLabel,
-            disclosure: offer.disclosureLine,
-          ),
-          const SizedBox(height: 12),
-          SizedBox(
-            width: double.infinity,
-            child: ElevatedButton(
-              onPressed: _busy ? null : () => _buy(annual: offer.annual),
-              child: Text(offer.buttonLabel),
+            ),
+          Padding(
+            padding: const EdgeInsets.all(14),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        offer.annual ? 'ANNUAL' : 'MONTHLY',
+                        style:
+                            DHTypography.caption(color: DHColors.forestGreen),
+                      ),
+                    ),
+                    if (offer.percentOff != null)
+                      _discountPill(offer.percentOff!),
+                  ],
+                ),
+                if (showSavings) ...[
+                  const SizedBox(height: 6),
+                  Text(
+                    comparison.savingsLine,
+                    style: DHTypography.body(
+                      size: 14,
+                      weight: FontWeight.w700,
+                      color: DHColors.forestGreen,
+                    ),
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    comparison.equivalentLine,
+                    style:
+                        DHTypography.body(size: 13, color: DHColors.secondary),
+                  ),
+                ],
+                const SizedBox(height: 6),
+                PlanPriceHeader(
+                  headline: offer.trialHeadline,
+                  price: offer.hasFreeTrial
+                      ? offer.todayLabel
+                      : offer.displayPrice,
+                  period: offer.hasFreeTrial ? null : offer.displayPeriodLabel,
+                  disclosure: offer.disclosureLine,
+                ),
+                const SizedBox(height: 12),
+                SizedBox(
+                  width: double.infinity,
+                  child: highlighted
+                      ? ElevatedButton(
+                          key: const Key('paywall-annual'),
+                          onPressed: _busy ? null : () => _buy(annual: true),
+                          child: Text(offer.buttonLabel),
+                        )
+                      : OutlinedButton(
+                          key: const Key('paywall-monthly'),
+                          onPressed: _busy ? null : () => _buy(annual: false),
+                          child: Text(offer.buttonLabel),
+                        ),
+                ),
+              ],
             ),
           ),
         ],
@@ -300,7 +507,8 @@ class _PaywallScreenState extends ConsumerState<PaywallScreen> {
   Future<bool> _ensureReady() async {
     final user = ref.read(authServiceProvider)?.currentUser;
     if (user == null) return false;
-    await PurchasesService.instance.configure(userId: user.id, email: user.email);
+    await PurchasesService.instance
+        .configure(userId: user.id, email: user.email);
     return true;
   }
 
@@ -459,18 +667,12 @@ class _PaywallScreenState extends ConsumerState<PaywallScreen> {
 /// Today, then day 7. No reminder is promised: the app has no notifications,
 /// and the line says where to cancel instead.
 class _TrialTimeline extends StatelessWidget {
-  const _TrialTimeline();
+  const _TrialTimeline({this.trialDays});
 
-  String get _cancelLine {
-    switch (defaultTargetPlatform) {
-      case TargetPlatform.iOS:
-        return 'Cancel anytime in the App Store before then.';
-      case TargetPlatform.android:
-        return 'Cancel anytime in Google Play before then.';
-      default:
-        return 'Cancel anytime in Google Play or the App Store before then.';
-    }
-  }
+  /// Null when the store named a trial but not its length.
+  final int? trialDays;
+
+  String get _endTitle => trialDays == null ? 'Trial ends' : 'Day $trialDays';
 
   @override
   Widget build(BuildContext context) {
@@ -480,24 +682,26 @@ class _TrialTimeline extends StatelessWidget {
       decoration: BoxDecoration(
         color: Colors.white,
         borderRadius: BorderRadius.circular(DHRadius.card),
-        border: Border.all(color: DHColors.sunlightGold.withValues(alpha: 0.45)),
+        border:
+            Border.all(color: DHColors.sunlightGold.withValues(alpha: 0.45)),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           _milestone(
             title: 'Today',
-            detail: 'Full access free',
+            detail: 'Full access, and nothing to pay',
             continued: true,
           ),
           _milestone(
-            title: 'Day 7',
-            detail: 'Your plan starts',
+            title: _endTitle,
+            detail: 'Your plan starts, unless you have cancelled',
             continued: false,
           ),
           const SizedBox(height: 4),
           Text(
-            _cancelLine,
+            'Cancel anytime in ${paywallStoreName()} before then and you '
+            'will not be charged.',
             style: DHTypography.body(
               size: 13,
               color: DHColors.secondary,

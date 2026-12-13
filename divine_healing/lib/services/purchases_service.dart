@@ -20,6 +20,7 @@ import 'package:flutter/services.dart' show PlatformException;
 import 'package:purchases_flutter/purchases_flutter.dart';
 
 import '../config/env.dart';
+import '../features/billing/payment_recovery.dart';
 import 'analytics_service.dart';
 
 /// What a purchase attempt did, so the UI can tell the three apart.
@@ -65,6 +66,10 @@ class PlanOffer {
     this.introPhaseLabel,
     this.freeTrialLabel,
     this.percentOff,
+    this.renewalAmountMicros,
+    this.introAmountMicros,
+    this.currencyCode,
+    this.freeTrialDays,
   });
 
   /// True for the yearly plan, false for the monthly one.
@@ -100,6 +105,23 @@ class PlanOffer {
   /// The discount as a percentage, e.g. 50, for the badge. Null when there is
   /// no discount.
   final int? percentOff;
+
+  /// Renewal price in micro-units, where 1,000,000 is one unit of
+  /// [currencyCode]. Null when the store did not give a numeric amount.
+  /// The paywall uses this, not a hard-coded figure, to compare annual
+  /// with monthly.
+  final int? renewalAmountMicros;
+
+  /// Discounted phase in micro-units, when that phase is actually cheaper
+  /// than [renewalAmountMicros].
+  final int? introAmountMicros;
+
+  /// ISO currency of the store price, such as `CAD`. Null on a card built
+  /// without one.
+  final String? currencyCode;
+
+  /// Free-trial length in days, when the store stated one.
+  final int? freeTrialDays;
 
   bool get hasFreeTrial => freeTrialLabel != null;
   bool get hasDiscount => introPrice != null;
@@ -271,6 +293,7 @@ class PurchasesService {
       identifier: product.identifier,
       priceString: product.priceString,
       price: product.price,
+      currencyCode: product.currencyCode,
       option: product.defaultOption,
       introductoryPrice: product.introductoryPrice,
     );
@@ -293,6 +316,7 @@ class PurchasesService {
     required String identifier,
     required String priceString,
     double price = 0,
+    String? currencyCode,
     SubscriptionOption? option,
     IntroductoryPrice? introductoryPrice,
   }) {
@@ -301,12 +325,16 @@ class PurchasesService {
 
     if (option != null) {
       // Android.
-      final renewal = option.fullPricePhase?.price.formatted ?? priceString;
-      final fullMicros = option.fullPricePhase?.price.amountMicros;
+      final full = option.fullPricePhase;
+      final renewal = full?.price.formatted ?? priceString;
+      final fullMicros = full?.price.amountMicros;
+      final renewalMicros = _positiveMicros(fullMicros);
+      final currency = _currency(full?.price.currencyCode, currencyCode);
       final free = option.freePhase;
       final intro = option.introPhase;
       if (free != null) {
-        final trial = _trialLabel(_periodDays(free.billingPeriod));
+        final days = _periodDays(free.billingPeriod);
+        final trial = _trialLabel(days);
         // An intro phase that is not actually cheaper is not a discount.
         // Treat the offer as a trial alone, which is what a trial-only
         // option already is — its intro phase is null.
@@ -319,6 +347,10 @@ class PurchasesService {
             annual: annual,
             renewalPrice: renewal,
             periodLabel: period,
+            renewalAmountMicros: renewalMicros,
+            introAmountMicros: _positiveMicros(intro.price.amountMicros),
+            currencyCode: currency,
+            freeTrialDays: days,
             introPrice: intro.price.formatted,
             introPeriodLabel: introSuffix != null && introSuffix != period
                 ? introSuffix
@@ -333,48 +365,83 @@ class PurchasesService {
           annual: annual,
           renewalPrice: renewal,
           periodLabel: period,
+          renewalAmountMicros: renewalMicros,
+          currencyCode: currency,
+          freeTrialDays: days,
           freeTrialLabel: trial,
         );
       }
       if (intro != null) {
+        final percent = _percentOff(intro.price.amountMicros, fullMicros);
         return PlanOffer(
           annual: annual,
           renewalPrice: renewal,
           periodLabel: period,
+          renewalAmountMicros: renewalMicros,
+          introAmountMicros: percent != null && percent > 0
+              ? _positiveMicros(intro.price.amountMicros)
+              : null,
+          currencyCode: currency,
           introPrice: intro.price.formatted,
           introPhaseLabel: _firstLabel(
               intro.billingCycleCount ?? 1, intro.billingPeriod?.unit),
-          percentOff: _percentOff(intro.price.amountMicros, fullMicros),
-        );
-      }
-      return PlanOffer(
-          annual: annual, renewalPrice: renewal, periodLabel: period);
-    }
-
-    // iOS / StoreKit. One introductory offer, either a trial or a discount.
-    final intro = introductoryPrice;
-    if (intro != null) {
-      if (intro.price == 0) {
-        return PlanOffer(
-          annual: annual,
-          renewalPrice: priceString,
-          periodLabel: period,
-          freeTrialLabel: _trialLabel(
-              _unitDays(intro.periodUnit, intro.periodNumberOfUnits)),
+          percentOff: percent,
         );
       }
       return PlanOffer(
         annual: annual,
+        renewalPrice: renewal,
+        periodLabel: period,
+        renewalAmountMicros: renewalMicros,
+        currencyCode: currency,
+      );
+    }
+
+    // iOS / StoreKit. One introductory offer, either a trial or a discount.
+    final renewalMicros = price > 0 ? (price * 1e6).round() : null;
+    final intro = introductoryPrice;
+    if (intro != null) {
+      if (intro.price == 0) {
+        final days = _unitDays(intro.periodUnit, intro.periodNumberOfUnits);
+        return PlanOffer(
+          annual: annual,
+          renewalPrice: priceString,
+          periodLabel: period,
+          renewalAmountMicros: renewalMicros,
+          currencyCode: _currency(null, currencyCode),
+          freeTrialDays: days,
+          freeTrialLabel: _trialLabel(days),
+        );
+      }
+      final introMicros = intro.price > 0 ? (intro.price * 1e6).round() : null;
+      return PlanOffer(
+        annual: annual,
         renewalPrice: priceString,
         periodLabel: period,
+        renewalAmountMicros: renewalMicros,
+        introAmountMicros: introMicros,
+        currencyCode: _currency(null, currencyCode),
         introPrice: intro.priceString,
         introPhaseLabel: _firstLabel(intro.cycles, intro.periodUnit),
-        percentOff:
-            _percentOff((intro.price * 1e6).round(), (price * 1e6).round()),
+        percentOff: _percentOff(introMicros ?? 0, renewalMicros),
       );
     }
     return PlanOffer(
-        annual: annual, renewalPrice: priceString, periodLabel: period);
+      annual: annual,
+      renewalPrice: priceString,
+      periodLabel: period,
+      renewalAmountMicros: renewalMicros,
+      currencyCode: _currency(null, currencyCode),
+    );
+  }
+
+  static int? _positiveMicros(int? micros) =>
+      micros == null || micros <= 0 ? null : micros;
+
+  static String? _currency(String? primary, String? fallback) {
+    final value = (primary == null || primary.isEmpty) ? fallback : primary;
+    if (value == null || value.isEmpty) return null;
+    return value;
   }
 
   /// The discount as a whole percentage, or null when there is none.
@@ -542,4 +609,125 @@ class PurchasesService {
 
   bool _entitled(CustomerInfo info) =>
       info.entitlements.active.containsKey(entitlement);
+
+  /// The store's view of a failed renewal, if RevenueCat has one.
+  ///
+  /// Null when purchases are not configured, or the store could not be
+  /// reached. Callers still have `sh_subscribers.subscription_status`, which
+  /// is enough for a grace-period `past_due`.
+  Future<StoreBillingSignal?> billingSignal() async {
+    if (!isAvailable || !_configured) return null;
+    try {
+      final info = await Purchases.getCustomerInfo();
+      return describeBillingSignal(info);
+    } on PlatformException catch (e) {
+      lastError = e.message;
+      return null;
+    }
+  }
+
+  /// Picks the subscription RevenueCat is reporting a billing problem for.
+  ///
+  /// Account hold leaves [CustomerInfo.managementURL] null, because that
+  /// field is only set while a subscription is active. The per-subscription
+  /// record can still name the product, which is what the Play deep link
+  /// needs. A healthy customer info with no dates and no management URL
+  /// returns null.
+  @visibleForTesting
+  static StoreBillingSignal? describeBillingSignal(
+    CustomerInfo info, {
+    DateTime? now,
+  }) {
+    final clock = now ?? DateTime.now();
+    final subs = info.subscriptionsByProductIdentifier.values.toList();
+    final problem = _problemSubscription(subs, clock);
+    final entitlementInfo = info.entitlements.all[entitlement];
+    final subject = problem ??
+        _subscriptionForProduct(subs, entitlementInfo?.productIdentifier);
+
+    final issueRaw = problem?.billingIssuesDetectedAt ??
+        entitlementInfo?.billingIssueDetectedAt;
+    final graceRaw = (problem ?? subject)?.gracePeriodExpiresDate;
+    final management =
+        (problem ?? subject)?.managementURL ?? info.managementURL;
+    final product = (problem ?? subject)?.productIdentifier ??
+        entitlementInfo?.productIdentifier;
+    final store =
+        _storeLabel((problem ?? subject)?.store ?? entitlementInfo?.store);
+
+    final hasIssue = issueRaw != null && issueRaw.isNotEmpty;
+    final hasGrace = graceRaw != null && graceRaw.isNotEmpty;
+    final hasManagement = management != null && management.isNotEmpty;
+    if (!hasIssue && !hasGrace && !hasManagement && product == null) {
+      return null;
+    }
+
+    return StoreBillingSignal(
+      billingIssueDetectedAt: _parseStoreDate(issueRaw),
+      gracePeriodExpiresAt: _parseStoreDate(graceRaw),
+      managementUrl: hasManagement ? management : null,
+      productIdentifier: product,
+      store: store,
+    );
+  }
+
+  static SubscriptionInfo? _problemSubscription(
+    List<SubscriptionInfo> subs,
+    DateTime now,
+  ) {
+    SubscriptionInfo? hold;
+    for (final sub in subs) {
+      if (!_openBillingProblem(sub, now)) continue;
+      final grace = _parseStoreDate(sub.gracePeriodExpiresDate);
+      // An open grace period is the one to act on first. Account hold has
+      // a billing issue and a grace date that has already passed.
+      if (grace != null && grace.isAfter(now)) return sub;
+      hold ??= sub;
+    }
+    return hold;
+  }
+
+  static bool _openBillingProblem(SubscriptionInfo sub, DateTime now) {
+    final issue = sub.billingIssuesDetectedAt;
+    if (issue != null && issue.isNotEmpty) return true;
+    final grace = _parseStoreDate(sub.gracePeriodExpiresDate);
+    return grace != null && grace.isAfter(now);
+  }
+
+  static SubscriptionInfo? _subscriptionForProduct(
+    List<SubscriptionInfo> subs,
+    String? productId,
+  ) {
+    if (productId == null || productId.isEmpty) return null;
+    for (final sub in subs) {
+      if (sub.productIdentifier == productId) return sub;
+    }
+    return null;
+  }
+
+  static DateTime? _parseStoreDate(String? raw) {
+    if (raw == null || raw.isEmpty) return null;
+    return DateTime.tryParse(raw);
+  }
+
+  /// Labels that [PaymentRecovery] already understands. Unknown stores keep
+  /// the SDK's name so a new one is visible in logs rather than dropped.
+  static String? _storeLabel(Store? store) {
+    switch (store) {
+      case Store.playStore:
+        return 'play_store';
+      case Store.appStore:
+      case Store.macAppStore:
+        return 'app_store';
+      case Store.stripe:
+        return 'stripe';
+      case Store.promotional:
+        return 'promotional';
+      case null:
+      case Store.unknownStore:
+        return null;
+      default:
+        return store.name;
+    }
+  }
 }

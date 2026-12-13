@@ -2,6 +2,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../config/env.dart';
+import '../features/billing/payment_recovery.dart';
 import '../models/subscription_status.dart';
 import '../repositories/subscription_repository.dart';
 import '../services/purchases_service.dart';
@@ -40,6 +41,27 @@ final storePlanOffersProvider = FutureProvider<List<PlanOffer>>((ref) async {
   if (user == null) return const [];
   await PurchasesService.instance.configure(userId: user.id, email: user.email);
   return PurchasesService.instance.planOffers();
+});
+
+/// RevenueCat's billing-issue dates for the current user, or null when the
+/// store cannot be asked (web, no key, no session, or the call failed).
+///
+/// `past_due` on [subscriptionStatusProvider] does not wait for this. Account
+/// hold does: that state is not a column, and this is the only place it
+/// shows up.
+final billingSignalProvider = FutureProvider<StoreBillingSignal?>((ref) async {
+  if (!PurchasesService.isAvailable) return null;
+  final user = ref.watch(authUserProvider);
+  if (user == null) return null;
+  try {
+    await PurchasesService.instance.configure(
+      userId: user.id,
+      email: user.email,
+    );
+    return await PurchasesService.instance.billingSignal();
+  } catch (_) {
+    return null;
+  }
 });
 
 /// True when the current user can access the full paid catalog.

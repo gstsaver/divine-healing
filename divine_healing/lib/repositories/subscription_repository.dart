@@ -32,7 +32,7 @@ class SubscriptionRepository {
     final rows = await _client
         .from('sh_subscribers')
         .select(
-            'subscription_status, plan_name, trial_ends_at, current_period_end')
+            'subscription_status, plan_name, trial_ends_at, current_period_end, store')
         .or(match)
         .order('updated_at', ascending: false)
         .limit(1);
