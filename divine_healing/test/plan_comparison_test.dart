@@ -29,7 +29,7 @@ void main() {
     expect(comparison.savingsLine, 'Save 34% compared with monthly');
     expect(
       comparison.equivalentLine,
-      r'Equivalent to CA$6.25/month after the trial',
+      r'CA$6.25/mo after the trial, billed yearly',
     );
   });
 
@@ -53,7 +53,7 @@ void main() {
     expect(comparison.perMonthLabel, r'CA$12.50');
     expect(
       comparison.equivalentLine,
-      r'Equivalent to CA$12.50/month, billed annually',
+      r'CA$12.50/mo, billed yearly',
     );
   });
 

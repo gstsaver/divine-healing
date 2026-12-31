@@ -14,6 +14,7 @@ import '../../services/purchases_service.dart';
 import '../../theme.dart';
 import '../billing/payment_recovery.dart';
 import '../billing/payment_recovery_banner.dart';
+import '../reminders/reminder_prompt.dart';
 import 'open_paywall.dart';
 import 'plan_comparison.dart';
 import 'plan_price_header.dart';
@@ -25,9 +26,8 @@ import 'plan_price_header.dart';
 bool paywallShouldRemindTrial(List<PlanOffer>? offers) =>
     offers != null && offers.isNotEmpty && offers.any((o) => o.hasFreeTrial);
 
-/// Where this device cancels a subscription. The timeline and the exit
-/// reminder use the same words.
-@visibleForTesting
+/// Where this device cancels a subscription. The timeline, the exit
+/// reminder and the trial notification use the same words.
 String paywallStoreName() {
   switch (defaultTargetPlatform) {
     case TargetPlatform.iOS:
@@ -198,7 +198,7 @@ class _PaywallScreenState extends ConsumerState<PaywallScreen> {
               children: [
                 Text(
                   showTrial
-                      ? 'Start your $trialLabel'
+                      ? _tryFreeHeadline(trialDays)
                       : 'Unlock the full library',
                   textAlign: TextAlign.center,
                   style:
@@ -207,8 +207,9 @@ class _PaywallScreenState extends ConsumerState<PaywallScreen> {
                 const SizedBox(height: 8),
                 Text(
                   showTrial
-                      ? '\$0 today. Cancel anytime in ${paywallStoreName()} '
-                          'before the trial ends and you won’t be charged.'
+                      ? 'Cancel anytime. \$0 today. After the trial your '
+                          'chosen plan starts, unless you have cancelled in '
+                          '${paywallStoreName()}.'
                       : 'Every guided session, journaling, and the written guides.',
                   textAlign: TextAlign.center,
                   style: DHTypography.body(size: 14, color: DHColors.secondary),
@@ -350,6 +351,12 @@ class _PaywallScreenState extends ConsumerState<PaywallScreen> {
         return offer.freeTrialLabel;
     }
     return trials.first.freeTrialLabel;
+  }
+
+  String _tryFreeHeadline(int? trialDays) {
+    if (trialDays == null) return 'Try free, cancel anytime';
+    if (trialDays == 1) return 'Try free for 1 day, cancel anytime';
+    return 'Try free for $trialDays days, cancel anytime';
   }
 
   int? _trialDays(List<PlanOffer>? offers) {
@@ -536,6 +543,7 @@ class _PaywallScreenState extends ConsumerState<PaywallScreen> {
         orElse: () => packages.first,
       );
 
+      AnalyticsService.instance.logPlanSelected(annual: annual);
       AnalyticsService.instance.logBeginCheckout(
         annual: annual,
         value: package.storeProduct.price,
@@ -557,7 +565,10 @@ class _PaywallScreenState extends ConsumerState<PaywallScreen> {
             currency: package.storeProduct.currencyCode,
             productId: package.storeProduct.identifier,
           );
-          await _waitForEntitlementThenClose(offerSignIn: true);
+          await _waitForEntitlementThenClose(
+            offerSignIn: true,
+            offerTrialReminder: hasTrial,
+          );
         case PurchaseOutcome.restored:
           await _waitForEntitlementThenClose(offerSignIn: false);
         case PurchaseOutcome.cancelled:
@@ -604,23 +615,37 @@ class _PaywallScreenState extends ConsumerState<PaywallScreen> {
   ///
   /// A guest is offered sign-in afterwards. It is optional: the trial is
   /// already attached to their anonymous session.
-  Future<void> _waitForEntitlementThenClose({required bool offerSignIn}) async {
+  Future<void> _waitForEntitlementThenClose({
+    required bool offerSignIn,
+    bool offerTrialReminder = false,
+  }) async {
     for (var attempt = 0; attempt < 10; attempt++) {
       ref.invalidate(subscriptionStatusProvider);
       final status = await ref.read(subscriptionStatusProvider.future);
       if (status.hasFullAccess) {
         if (!mounted) return;
-        await _leaveAfterPurchase(offerSignIn: offerSignIn);
+        await _leaveAfterPurchase(
+          offerSignIn: offerSignIn,
+          offerTrialReminder: offerTrialReminder,
+          trialEndsAt: status.trialEndsAt,
+        );
         return;
       }
       await Future<void>.delayed(const Duration(seconds: 2));
     }
     if (!mounted) return;
     _say('Payment received. Your access will appear in a moment.');
-    await _leaveAfterPurchase(offerSignIn: offerSignIn);
+    await _leaveAfterPurchase(
+      offerSignIn: offerSignIn,
+      offerTrialReminder: offerTrialReminder,
+    );
   }
 
-  Future<void> _leaveAfterPurchase({required bool offerSignIn}) async {
+  Future<void> _leaveAfterPurchase({
+    required bool offerSignIn,
+    bool offerTrialReminder = false,
+    DateTime? trialEndsAt,
+  }) async {
     if (offerSignIn && !ref.read(isSignedInProvider)) {
       final signIn = await showDialog<bool>(
         context: context,
@@ -654,6 +679,18 @@ class _PaywallScreenState extends ConsumerState<PaywallScreen> {
     } else if (mounted) {
       _say('You are all set. Enjoy.');
     }
+    if (offerTrialReminder && mounted) {
+      final ends = trialEndsAt ??
+          await PurchasesService.instance.trialEndsAt() ??
+          DateTime.now().add(const Duration(days: 7));
+      if (mounted) {
+        await maybeAskTrialReminder(
+          context,
+          trialEndsAt: ends,
+          storeName: paywallStoreName(),
+        );
+      }
+    }
     if (mounted) _close(purchased: true);
   }
 
@@ -664,8 +701,8 @@ class _PaywallScreenState extends ConsumerState<PaywallScreen> {
   }
 }
 
-/// Today, then day 7. No reminder is promised: the app has no notifications,
-/// and the line says where to cancel instead.
+/// Today, then the day the trial ends. The line says where to cancel. An
+/// optional local reminder can be offered after the trial actually starts.
 class _TrialTimeline extends StatelessWidget {
   const _TrialTimeline({this.trialDays});
 

@@ -9,13 +9,21 @@ import 'package:go_router/go_router.dart';
 import '../../models/content_session.dart';
 import '../../models/subscription_status.dart';
 import '../../providers/audio_providers.dart';
+import '../../providers/content_providers.dart';
+import '../../providers/journey_providers.dart';
 import '../../providers/subscription_providers.dart';
+import '../../services/analytics_service.dart';
 import '../../services/engagement_store.dart';
+import '../../services/notification_service.dart';
 import '../../services/purchases_service.dart';
+import '../../services/reminder_store.dart';
 import '../../theme.dart';
 import '../billing/payment_recovery.dart';
 import '../billing/payment_recovery_banner.dart';
+import '../journey/starter_journey.dart';
 import '../paywall/open_paywall.dart';
+import '../paywall/paywall_screen.dart';
+import '../reminders/reminder_prompt.dart';
 import '../welcome/welcome_session.dart';
 
 /// Raised once per later launch, so someone who has already subscribed, or
@@ -73,6 +81,7 @@ class _MainShellState extends ConsumerState<MainShell> {
         context.push('/content/$queued?autoplay=1&source=welcome');
       }
       _maybeShowPaywall();
+      _syncTrialReminder();
     });
   }
 
@@ -119,32 +128,104 @@ class _MainShellState extends ConsumerState<MainShell> {
     }
   }
 
+  /// Re-applies a trial reminder the person already opted into, using the
+  /// trial end from RevenueCat or `sh_subscribers`. Cancels it when the
+  /// trial is no longer running.
+  Future<void> _syncTrialReminder() async {
+    if (!NotificationService.isSupported) return;
+    if (!await ReminderStore.trialEnabled()) return;
+    try {
+      final status = await ref.read(subscriptionStatusProvider.future);
+      if (!status.isTrialing) {
+        await NotificationService.instance.cancelTrialReminder();
+        await ReminderStore.setTrialEnabled(false);
+        return;
+      }
+      final ends = await PurchasesService.instance.trialEndsAt() ??
+          status.trialEndsAt;
+      if (ends == null) return;
+      await NotificationService.instance.scheduleTrialReminder(
+        trialEndsAt: ends,
+        storeName: paywallStoreName(),
+      );
+    } catch (_) {
+      // A missed reschedule is retried on the next launch.
+    }
+  }
+
+  /// Marks starter-journey progress. Returns true the first time any
+  /// session is finished on this install, which is when the daily reminder
+  /// may be asked — after the paywall, if one is about to open.
+  Future<bool> _noteJourney(ContentSession session) async {
+    final firstAny = await ReminderStore.noteAnyCompletion();
+    try {
+      final catalogue = await ref.read(allSessionsProvider(null).future);
+      final day = starterDayForSession(session, catalogue);
+      if (day != null) {
+        final first = await ReminderStore.completeJourneyDay(day);
+        if (first) {
+          AnalyticsService.instance.logStarterJourneyDayComplete(
+            day: day,
+            contentId: session.id.toString(),
+          );
+          ref.invalidate(journeyCompletedProvider);
+        }
+      }
+    } catch (_) {
+      // Journey progress is local. A catalogue miss must not block playback.
+    }
+    return firstAny;
+  }
+
+  Future<void> _waitUntilPaywallClosed() async {
+    for (var i = 0; i < 50; i++) {
+      if (!mounted) return;
+      final path = GoRouterState.of(context).uri.path;
+      if (path != '/paywall') return;
+      await Future<void>.delayed(const Duration(milliseconds: 400));
+    }
+  }
+
   /// The first free session finishing is the other moment the paywall is
   /// allowed to appear, including on the first launch. Completion analytics
   /// are logged by the audio handler; this listener only decides whether
   /// the paywall opens.
   Future<void> _onSessionCompleted(ContentSession session) async {
-    if (!mounted || ref.read(hasFullAccessProvider) || !session.isPreview) {
-      return;
+    final firstAny = await _noteJourney(session);
+    if (!mounted) return;
+
+    final selling = !ref.read(hasFullAccessProvider) && session.isPreview;
+    if (selling) {
+      final status = ref.read(subscriptionStatusProvider).valueOrNull;
+      final signal = ref.read(billingSignalProvider).valueOrNull;
+      final recovering = status != null &&
+          PaymentRecovery.shouldPrompt(status: status, signal: signal);
+      if (!recovering) {
+        final first = await EngagementStore.noteFreeCompletion();
+        if (first &&
+            mounted &&
+            GoRouterState.of(context).uri.path != '/paywall') {
+          final returnTo = session.category == 'shadow_work'
+              ? '/shadow-work/${session.id}'
+              : '/content/${session.id}';
+          final fromWelcome =
+              ref.read(audioHandlerProvider).playSource == 'welcome';
+          openPaywall(
+            context,
+            source: fromWelcome ? 'welcome' : 'first_free_session',
+            returnTo: returnTo,
+          );
+        }
+      }
     }
-    final status = ref.read(subscriptionStatusProvider).valueOrNull;
-    final signal = ref.read(billingSignalProvider).valueOrNull;
-    if (status != null &&
-        PaymentRecovery.shouldPrompt(status: status, signal: signal)) {
-      return;
-    }
-    final first = await EngagementStore.noteFreeCompletion();
-    if (!first || !mounted) return;
-    if (GoRouterState.of(context).uri.path == '/paywall') return;
-    final returnTo = session.category == 'shadow_work'
-        ? '/shadow-work/${session.id}'
-        : '/content/${session.id}';
-    final fromWelcome = ref.read(audioHandlerProvider).playSource == 'welcome';
-    openPaywall(
-      context,
-      source: fromWelcome ? 'welcome' : 'first_free_session',
-      returnTo: returnTo,
-    );
+
+    if (!firstAny || !mounted) return;
+    // The paywall is pushed on the next frame. Wait until it has appeared
+    // and then closed, so the reminder is not asked underneath it.
+    await Future<void>.delayed(const Duration(milliseconds: 500));
+    await _waitUntilPaywallClosed();
+    if (!mounted) return;
+    await maybeAskDailyReminder(context);
   }
 
   int _currentIndex(BuildContext context) {

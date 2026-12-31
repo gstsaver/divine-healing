@@ -176,7 +176,9 @@ class AnalyticsService {
       });
 
   /// The plan being purchased includes a free trial, so the sheet is a
-  /// trial start rather than an immediate charge.
+  /// trial start rather than an immediate charge. Fires *before* the store
+  /// sheet, so a cancel is still counted. Kept for continuity with earlier
+  /// funnels. The confirmed conversion is [logTrialStartedConfirmed].
   Future<void> logTrialStart({
     required bool annual,
     required String productId,
@@ -185,6 +187,36 @@ class AnalyticsService {
         'plan': annual ? 'annual' : 'monthly',
         'product_id': _clip(productId),
       });
+
+  /// The store and RevenueCat confirmed a free trial actually started.
+  /// Fires only after a successful purchase whose entitlement period is a
+  /// trial. Mark this as a GA4 key event and import it into Google Ads.
+  Future<void> logTrialStartedConfirmed({
+    required bool annual,
+    required String productId,
+  }) =>
+      _event('trial_started_confirmed', {
+        'plan': annual ? 'annual' : 'monthly',
+        'product_id': _clip(productId),
+      });
+
+  /// The store and RevenueCat confirmed a paid subscription started with
+  /// no free trial (ineligible customer, or a plan with no trial offer).
+  /// Separate from [logTrialStartedConfirmed] so Ads can optimise for
+  /// either. Restores do not fire this.
+  Future<void> logSubscriptionPurchasedConfirmed({
+    required bool annual,
+    required String productId,
+  }) =>
+      _event('subscription_purchased_confirmed', {
+        'plan': annual ? 'annual' : 'monthly',
+        'product_id': _clip(productId),
+      });
+
+  /// The person tapped a plan card, before the store sheet. [plan] is
+  /// monthly or annual.
+  Future<void> logPlanSelected({required bool annual}) =>
+      _event('plan_selected', {'plan': annual ? 'annual' : 'monthly'});
 
   Future<void> logPurchaseCancelled({required String productId}) =>
       _event('purchase_cancelled', {'product_id': _clip(productId)});
@@ -224,6 +256,20 @@ class AnalyticsService {
   /// [logPaywallDismiss] still fires only if they leave.
   Future<void> logPaywallExitPrompt({required String source}) =>
       _event('paywall_exit_prompt', {'source': source});
+
+  /// The person opted in to a local reminder. [kind] is `daily` or `trial`.
+  Future<void> logReminderOptIn({required String kind}) =>
+      _event('reminder_opt_in', {'kind': _clip(kind)});
+
+  /// A starter-journey day was completed for the first time. [day] is 1–7.
+  Future<void> logStarterJourneyDayComplete({
+    required int day,
+    required String contentId,
+  }) =>
+      _event('starter_journey_day_complete', {
+        'day': day,
+        'content_id': _clip(contentId),
+      });
 
   Future<void> _event(
     String name,

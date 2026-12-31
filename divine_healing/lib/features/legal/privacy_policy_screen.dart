@@ -61,11 +61,17 @@ class PrivacyPolicyScreen extends StatelessWidget {
                   'Stripe and are never stored on our servers.'),
               _b('Technical data', 'Device type, operating system version, '
                   'app version, and anonymous crash reports used to fix bugs.'),
+              _b('Reminders you opt into', 'If you allow notifications, the '
+                  'App can schedule a daily practice reminder and a reminder '
+                  'before a free trial ends. These are local notifications '
+                  'on your device. We do not send them from a server, and '
+                  'you can turn them off in Profile or in system settings.'),
               _h('2. How we use your information'),
               _bullet('Provide guided content and audio sessions.'),
               _bullet('Sync your favourites and journal across your devices.'),
               _bullet('Track your session progress and streaks.'),
               _bullet('Send you the sign-in link when you request one.'),
+              _bullet('Schedule optional local reminders you have asked for.'),
               _bullet('Process subscription payments and confirmations.'),
               _bullet('Improve the App by fixing bugs and adding features.'),
               _h('3. Third parties we use'),

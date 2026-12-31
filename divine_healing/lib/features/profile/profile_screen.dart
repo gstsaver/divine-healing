@@ -22,6 +22,9 @@ import '../../services/analytics_service.dart';
 import '../../services/purchases_service.dart';
 import '../paywall/open_paywall.dart';
 import '../paywall/plan_price_header.dart';
+import '../paywall/paywall_screen.dart';
+import '../reminders/reminder_prompt.dart';
+import '../reminders/reminder_settings.dart';
 
 class ProfileScreen extends ConsumerStatefulWidget {
   const ProfileScreen({super.key});
@@ -155,13 +158,12 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
               if (!hasSub && recovery == null) _freeForeverCard(),
             ],
             const SizedBox(height: 28),
+            _sectionHeader('Reminders'),
+            const SizedBox(height: 8),
+            const ReminderSettings(),
+            const SizedBox(height: 28),
             _sectionHeader('Account'),
             const SizedBox(height: 8),
-            // The Notifications row that used to sit here did nothing, and
-            // promised daily reminders the app cannot send — push is not built
-            // yet. A row that advertises a feature it does not have is worse
-            // than no row, and reviewers look for exactly that. It comes back
-            // with push.
             _accountTile(
               icon: Icons.help_outline,
               title: 'Help & Support',
@@ -331,6 +333,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
       orElse: () => packages.first,
     );
 
+    AnalyticsService.instance.logPlanSelected(annual: annual);
     AnalyticsService.instance.logBeginCheckout(
       annual: annual,
       value: package.storeProduct.price,
@@ -342,7 +345,8 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
     switch (outcome) {
       case PurchaseOutcome.purchased:
         // The conversion Google Ads optimises for — only on a genuine
-        // purchase, never a restore.
+        // purchase, never a restore. Confirmed trial / paid events are
+        // logged inside PurchasesService.buy after RevenueCat succeeds.
         AnalyticsService.instance.logSubscribed(
           annual: annual,
           value: package.storeProduct.price,
@@ -350,6 +354,19 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
           productId: package.storeProduct.identifier,
         );
         await _waitForEntitlement(context);
+        if (hasTrial && context.mounted) {
+          final status = ref.read(subscriptionStatusProvider).valueOrNull;
+          final ends = status?.trialEndsAt ??
+              await PurchasesService.instance.trialEndsAt() ??
+              DateTime.now().add(const Duration(days: 7));
+          if (context.mounted) {
+            await maybeAskTrialReminder(
+              context,
+              trialEndsAt: ends,
+              storeName: paywallStoreName(),
+            );
+          }
+        }
       case PurchaseOutcome.restored:
         await _waitForEntitlement(context);
       case PurchaseOutcome.cancelled:

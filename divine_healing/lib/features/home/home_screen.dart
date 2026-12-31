@@ -7,6 +7,7 @@ import '../../providers/auth_providers.dart';
 import '../../providers/content_providers.dart';
 import '../../providers/subscription_providers.dart';
 import '../../theme.dart';
+import '../journey/starter_journey_card.dart';
 import '../paywall/open_paywall.dart';
 
 /// Home screen — matches Glide app landing:
@@ -34,6 +35,7 @@ class HomeScreen extends ConsumerWidget {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               _Hero(),
+              const StarterJourneyCard(),
               if (selling) ...[
                 const SizedBox(height: 8),
                 const _FreePreviewSection(),
@@ -304,9 +306,9 @@ class _UnlockCta extends StatelessWidget {
                 textAlign: TextAlign.center),
             const SizedBox(height: 8),
             Text(
-              '\$0 today, then half price, then the full price. '
-              'Cancel anytime in Google Play. Every meditation, plus '
-              'chakras, breathing, affirmations and journaling.',
+              '\$0 today. Cancel anytime before the trial ends and you '
+              'will not be charged. Every meditation, plus chakras, '
+              'breathing, affirmations and journaling.',
               style: DHTypography.body(size: 13, color: DHColors.secondary),
               textAlign: TextAlign.center,
             ),

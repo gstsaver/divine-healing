@@ -10,6 +10,7 @@ import 'services/analytics_service.dart';
 import 'services/audio_handler.dart';
 import 'services/auth_service.dart';
 import 'services/engagement_store.dart';
+import 'services/notification_service.dart';
 import 'theme.dart';
 
 Future<void> main() async {
@@ -42,6 +43,10 @@ Future<void> main() async {
     // able to buy at all — see AuthService.ensureSession.
     await AuthService(Supabase.instance.client).ensureSession();
   }
+
+  // Local reminders. Initialising does not ask for permission; that waits
+  // until the person opts in after a session or a trial.
+  await NotificationService.instance.init();
 
   // Claiming the OS media session is async and has to finish before any
   // screen can ask for the player, so it happens here rather than lazily.

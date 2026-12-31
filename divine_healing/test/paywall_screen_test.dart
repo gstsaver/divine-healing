@@ -34,9 +34,10 @@ void main() {
       expect(find.text('RECOMMENDED'), findsOneWidget);
       expect(find.text('Save 34% compared with monthly'), findsOneWidget);
       expect(
-        find.text(r'Equivalent to CA$6.25/month after the trial'),
+        find.text(r'CA$6.25/mo after the trial, billed yearly'),
         findsOneWidget,
       );
+      expect(find.text('Try free for 7 days, cancel anytime'), findsOneWidget);
       expect(find.text('ANNUAL'), findsOneWidget);
       expect(find.text('MONTHLY'), findsOneWidget);
       expect(

@@ -28,6 +28,7 @@
 -keep class com.divinehealing.app.MainActivity { *; }
 -keep class com.ryanheise.audioservice.** { *; }
 -keep class com.ryanheise.audio_session.** { *; }
+-keep class com.dexterous.flutterlocalnotifications.** { *; }
 
 # ---- RevenueCat (purchases_flutter) ----
 # The SDK and the billing client it wraps reflect on their own model types

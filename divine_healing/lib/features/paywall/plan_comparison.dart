@@ -25,8 +25,8 @@ class PlanComparison {
   String get savingsLine => 'Save $percentSaved% compared with monthly';
 
   String get equivalentLine => duringIntro
-      ? 'Equivalent to $perMonthLabel/month after the trial'
-      : 'Equivalent to $perMonthLabel/month, billed annually';
+      ? '$perMonthLabel/mo after the trial, billed yearly'
+      : '$perMonthLabel/mo, billed yearly';
 
   /// Null when a comparison would be misleading: a missing amount, two
   /// different currencies, or an annual plan that does not cost less.

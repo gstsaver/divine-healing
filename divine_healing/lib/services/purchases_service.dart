@@ -568,7 +568,17 @@ class PurchasesService {
       // returns the transaction alongside the customer info rather than the
       // info on its own.
       final result = await Purchases.purchase(PurchaseParams.package(package));
-      if (_entitled(result.customerInfo)) return PurchaseOutcome.purchased;
+      if (_entitled(result.customerInfo)) {
+        // Confirmed conversions. trial_start / begin_checkout already fired
+        // before the sheet; these fire only now, so a cancel is not counted.
+        _logConfirmedPurchase(
+          info: result.customerInfo,
+          annual: annual,
+          productId: productId,
+          offeredTrial: hasTrial,
+        );
+        return PurchaseOutcome.purchased;
+      }
       lastErrorCode = 'entitlement_missing';
       AnalyticsService.instance.logPurchaseFailed(
         errorCode: 'entitlement_missing',
@@ -609,6 +619,75 @@ class PurchasesService {
 
   bool _entitled(CustomerInfo info) =>
       info.entitlements.active.containsKey(entitlement);
+
+  /// Logs the confirmed conversion that Google Ads should optimise for.
+  /// Restore never calls this.
+  void _logConfirmedPurchase({
+    required CustomerInfo info,
+    required bool annual,
+    required String productId,
+    required bool offeredTrial,
+  }) {
+    if (startedAsTrial(info, offeredTrial: offeredTrial)) {
+      AnalyticsService.instance.logTrialStartedConfirmed(
+        annual: annual,
+        productId: productId,
+      );
+    } else {
+      AnalyticsService.instance.logSubscriptionPurchasedConfirmed(
+        annual: annual,
+        productId: productId,
+      );
+    }
+  }
+
+  /// True when RevenueCat reports the active entitlement as a free trial.
+  ///
+  /// [offeredTrial] is the fallback when the store did not name a period
+  /// type: the sheet was opened for a trial offer, and the purchase
+  /// succeeded. An introductory *paid* period is not a trial.
+  @visibleForTesting
+  static bool startedAsTrial(
+    CustomerInfo info, {
+    required bool offeredTrial,
+  }) {
+    final ent = info.entitlements.active[entitlement] ??
+        info.entitlements.all[entitlement];
+    if (ent == null) return offeredTrial;
+    switch (ent.periodType) {
+      case PeriodType.trial:
+        return true;
+      case PeriodType.intro:
+      case PeriodType.normal:
+      case PeriodType.prepaid:
+        return false;
+      case PeriodType.unknown:
+        return offeredTrial;
+    }
+  }
+
+  /// When the current free trial ends, from RevenueCat. Null when the
+  /// person is not in a trial or the store could not be asked.
+  Future<DateTime?> trialEndsAt() async {
+    if (!isAvailable || !_configured) return null;
+    try {
+      final info = await Purchases.getCustomerInfo();
+      return trialEndsAtFrom(info);
+    } on PlatformException catch (e) {
+      lastError = e.message;
+      return null;
+    }
+  }
+
+  @visibleForTesting
+  static DateTime? trialEndsAtFrom(CustomerInfo info) {
+    final ent = info.entitlements.active[entitlement] ??
+        info.entitlements.all[entitlement];
+    if (ent == null || ent.periodType != PeriodType.trial) return null;
+    final raw = ent.expirationDate;
+    if (raw == null || raw.isEmpty) return null;
+    return DateTime.tryParse(raw);
+  }
 
   /// The store's view of a failed renewal, if RevenueCat has one.
   ///

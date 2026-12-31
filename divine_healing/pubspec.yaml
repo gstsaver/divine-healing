@@ -8,8 +8,9 @@ publish_to: 'none'
 # (Info.plist's FLUTTER_BUILD_NAME / FLUTTER_BUILD_NUMBER).
 # Play never used version codes 25–29. iOS build 30 shipped as 1.0.7.
 # 1.0.8 (31) added the free preview and the trial timeline.
-# This release is 1.0.9 (32).
-version: 1.0.9+32
+# 1.0.9 (32) recommended annual and asked failed renewals to update payment.
+# This release is 1.0.10 (33).
+version: 1.0.10+33
 environment:
   sdk: '>=3.4.0 <4.0.0'
   flutter: '>=3.24.0'
@@ -60,6 +61,13 @@ dependencies:
   # on-device conversion measurement in the default FirebaseAnalytics module.
   firebase_core: ^3.8.0
   firebase_analytics: ^11.4.0
+
+  # --- Local notifications (daily practice + trial ending) ---
+  # Opt-in only. Permission is requested after the first completed session
+  # or after a trial starts, never on first launch.
+  flutter_local_notifications: ^19.5.0
+  timezone: ^0.10.1
+  flutter_timezone: ^4.1.1
 
   # --- Local storage & prefs ---
   shared_preferences: ^2.3.3
